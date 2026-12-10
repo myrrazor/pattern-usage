@@ -1,0 +1,58 @@
+name: Check Pattern Usage
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: php -l pattern-ledger/pattern-ledger.php
+      - run: npm run pack:plugin
+  wordpress:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - wordpress: '6.5'
+            php: '7.4'
+          - wordpress: '6.8.3'
+            php: '8.4'
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_DATABASE: pattern_usage
+          MYSQL_ROOT_PASSWORD: disposable
+          MYSQL_ROOT_HOST: '%'
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1"
+          --health-interval=5s --health-timeout=3s --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@bf6b4fbd49ca58e4608c9c89fba0b8d90bd2a39f # 2.35.5
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: mysqli
+          tools: wp-cli:2.12.0
+          coverage: none
+      - name: Install disposable WordPress and run the native suite
+        env:
+          WP_VERSION: ${{ matrix.wordpress }}
+        run: |
+          export WP_ROOT="$RUNNER_TEMP/pattern-usage-wp"
+          wp core download --version="$WP_VERSION" --path="$WP_ROOT"
+          wp config create --dbname=pattern_usage --dbuser=root --dbpass=disposable --dbhost=127.0.0.1:3306 --path="$WP_ROOT"
+          wp core install --url=http://example.test --title=Test --admin_user=reviewer --admin_password=disposable --admin_email=reviewer@example.test --skip-email --path="$WP_ROOT"
+          cp -R pattern-ledger "$WP_ROOT/wp-content/plugins/pattern-ledger"
+          wp plugin activate pattern-ledger --path="$WP_ROOT"
+          php tests/wordpress.php --disposable
